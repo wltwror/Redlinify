@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, z } from "zod";
 import {
@@ -19,6 +19,7 @@ import {
   EntityRefSchema,
   NodeShapeSchema,
   NodeStatusSchema,
+  NotFoundError,
   RelationKindSchema,
   ThreadKindSchema,
   ThreadTargetTypeSchema,
@@ -28,6 +29,7 @@ import {
   findProjectRoot,
   idSlugSchema,
 } from "@redlinify/shared";
+import { readPackageVersion } from "./version.js";
 
 export interface RedlinifyMcpOptions {
   ensureUi?: (opts?: { openBrowser?: boolean; rootDir?: string }) => Promise<{
@@ -215,17 +217,28 @@ function omitNullFields<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
-function readPackageVersion(): string {
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const pkgPath = path.resolve(here, "../package.json");
-    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-      version?: unknown;
-    };
-    return typeof parsed.version === "string" ? parsed.version : "0.4.0";
-  } catch {
-    return "0.4.0";
+function readWorkflowGuideMarkdown(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "../skill/SKILL.md"),
+    path.resolve(here, "../../../skill/SKILL.md"),
+  ];
+  for (const filePath of candidates) {
+    if (existsSync(filePath)) {
+      try {
+        return readFileSync(filePath, "utf8");
+      } catch {
+        // Fall through to compact instructions
+      }
+    }
   }
+  return MCP_WORKFLOW_INSTRUCTIONS;
+}
+
+function hasInitializedWorkspace(targetStorage: DesignStorage): boolean {
+  return existsSync(
+    path.join(targetStorage.rootDir, DESIGN_DIR_NAME, "workspace.json"),
+  );
 }
 
 function normalizeComparePath(dirPath: string): string {
@@ -792,6 +805,286 @@ export function createRedlinifyMcpServer(
       } catch (err) {
         return errResult(err);
       }
+    },
+  );
+
+  server.registerPrompt(
+    "draft-architecture",
+    {
+      title: "Draft Architecture View",
+      description:
+        "Inspect the codebase and draft or refine a structured general architecture view in Redlinify.",
+      argsSchema: {
+        focus: z.string().optional(),
+        view_id: z.string().optional(),
+      },
+    },
+    ({ focus, view_id }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              "Follow the Redlinify MCP workflow to draft or update a general architecture view:",
+              "1. Call get_workspace() to inspect existing tabs, entity_ref slugs, pending edits, and open threads.",
+              focus
+                ? `2. Inspect source modules related to "${focus}" and identify core services, data stores, and entrypoints.`
+                : "2. Inspect the repository's modules, entrypoints, data stores, and external boundaries.",
+              `3. Call save_view() with mode="replace"${view_id ? ` on view_id="${view_id}"` : ""} (diagram_type="general", using node.shape "card" | "decision" | "terminal" | "store" where helpful, concise sections, and stable entity_ref slugs) and preserve any locked nodes/edges.`,
+              '4. For any ambiguous design decision, set status="needs_input" and anchor a question via post_thread() instead of guessing.',
+            ].join("\n"),
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "draft-er-schema",
+    {
+      title: "Draft ER Schema View",
+      description:
+        "Model entities, typed attributes (PK/FK/UQ, nullable), and Crow's Foot cardinalities in Redlinify.",
+      argsSchema: {
+        domain: z.string().optional(),
+        view_id: z.string().optional(),
+      },
+    },
+    ({ domain, view_id }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              "Follow the Redlinify MCP workflow to model a Crow's Foot ER diagram:",
+              "1. Call get_workspace() to inspect existing views and entity_ref slugs.",
+              domain
+                ? `2. Extract entities, columns, constraints, and relationships for the "${domain}" domain.`
+                : "2. Extract entities, columns, constraints, and relationships from the project's schema/models.",
+              `3. Call save_view() with mode="replace"${view_id ? ` on view_id="${view_id}"` : ""} and diagram_type="er", populating node.fields (pk, fk, unique, nullable, type) and edge cardinalities ("1" | "0..1" | "1..*" | "0..*", relation_kind: "association" | "subtype").`,
+              '4. Flag open schema trade-offs with status="needs_input" and post_thread().',
+            ].join("\n"),
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "review-feedback",
+    {
+      title: "Review Human Feedback",
+      description:
+        "Inspect pending human diagram edits, thread replies, and view requests, then apply and acknowledge them.",
+    },
+    () => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              "Review and incorporate pending human feedback from the Redlinify workbench:",
+              "1. Call get_workspace() to inspect pending view_diffs, pending_threads, and view_requests.",
+              "2. Call get_view(view_id) on any view with changes or threads to inspect exact details while respecting all locked (violet) nodes and edges.",
+              "3. Implement agreed changes in code/views, link files with sync_code_refs(), resolve discussions via post_thread(resolve=true, resolution_summary='...'), and advance checkpoints using save_view(mode='acknowledge').",
+            ].join("\n"),
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerResource(
+    "workspace",
+    "redlinify://workspace",
+    {
+      title: "Redlinify Workspace Status",
+      description:
+        "Live .design workspace metadata, tabs, entity_ref slugs, pending diffs, view requests, and open threads.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const currentStorage = await getActiveStorage(false);
+      if (!hasInitializedWorkspace(currentStorage)) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify(
+                {
+                  initialized: false,
+                  root_dir: currentStorage.rootDir,
+                  tabs: [],
+                  entity_refs: {},
+                  view_requests: [],
+                  pending_feedback: {
+                    view_hashes: {},
+                    view_diffs: [],
+                    pending_threads: [],
+                    view_requests: [],
+                  },
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+      const [status, pending_feedback] = await Promise.all([
+        currentStorage.getWorkspaceStatus(),
+        currentStorage.getPendingFeedback(),
+      ]);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                root_dir: currentStorage.rootDir,
+                ...status,
+                pending_feedback,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "decisions",
+    "redlinify://decisions",
+    {
+      title: "Redlinify Decision Log",
+      description:
+        "Resolved architectural and schema discussion threads persisted as project Decisions (ADRs).",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const currentStorage = await getActiveStorage(false);
+      if (!hasInitializedWorkspace(currentStorage)) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify(
+                {
+                  initialized: false,
+                  root_dir: currentStorage.rootDir,
+                  decisions: [],
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+      const decisions = await currentStorage.listThreads({
+        status: "resolved",
+      });
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                initialized: true,
+                root_dir: currentStorage.rootDir,
+                decisions,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "workflow",
+    "redlinify://workflow",
+    {
+      title: "Redlinify Agent Workflow Guide",
+      description:
+        "Complete Redlinify skill & MCP collaboration workflow instructions (SKILL.md).",
+      mimeType: "text/markdown",
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "text/markdown",
+          text: readWorkflowGuideMarkdown(),
+        },
+      ],
+    }),
+  );
+
+  server.registerResource(
+    "view",
+    new ResourceTemplate("redlinify://views/{view_id}", {
+      list: async () => {
+        const currentStorage = await getActiveStorage(false);
+        if (!hasInitializedWorkspace(currentStorage)) {
+          return { resources: [] };
+        }
+        const status = await currentStorage.getWorkspaceStatus();
+        return {
+          resources: status.tabs.map((tab) => ({
+            uri: `redlinify://views/${tab.view_id}`,
+            name: tab.title,
+            description:
+              tab.description ??
+              (tab.diagram_type === "er"
+                ? "Crow's Foot ER diagram view"
+                : "Architecture diagram view"),
+            mimeType: "application/json",
+          })),
+        };
+      },
+    }),
+    {
+      title: "Redlinify Semantic View",
+      description:
+        "Git-tracked semantic diagram JSON, canonical hash, and open threads for a specific view.",
+      mimeType: "application/json",
+    },
+    async (uri, variables) => {
+      const currentStorage = await getActiveStorage(false);
+      if (!hasInitializedWorkspace(currentStorage)) {
+        throw new NotFoundError(
+          `Redlinify workspace is not initialized in ${currentStorage.rootDir}`,
+        );
+      }
+      const rawViewId = Array.isArray(variables.view_id)
+        ? variables.view_id[0]
+        : variables.view_id;
+      const viewId = idSlugSchema("view_id").parse(rawViewId ?? "");
+      const [{ view, view_hash }, open_threads] = await Promise.all([
+        currentStorage.readView(viewId),
+        currentStorage.listThreads({ view_id: viewId, status: "open" }),
+      ]);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify({ view, view_hash, open_threads }, null, 2),
+          },
+        ],
+      };
     },
   );
 

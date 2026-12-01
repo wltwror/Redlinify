@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -14,21 +14,13 @@ import {
   stopUiServer,
   writeUiMeta,
 } from "./uiDaemon.js";
-import { resolveInstallRoot, runSelfUpdate } from "./updater.js";
+import {
+  checkNpmUpdate,
+  resolveInstallRoot,
+  runSelfUpdate,
+} from "./updater.js";
+import { readPackageVersion } from "./version.js";
 import { createWebServer } from "./web.js";
-
-function readPackageVersion(): string {
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const pkgPath = path.resolve(here, "../package.json");
-    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-      version?: unknown;
-    };
-    return typeof parsed.version === "string" ? parsed.version : "0.4.0";
-  } catch {
-    return "0.4.0";
-  }
-}
 
 function parseArgs(argv: string[]): {
   command: string | undefined;
@@ -112,6 +104,30 @@ async function main(): Promise<void> {
   if (command === "update") {
     const cliEntryPath = fileURLToPath(import.meta.url);
     const installRoot = resolveInstallRoot(cliEntryPath);
+    const checkOnly = flags.check === "true";
+
+    if (!installRoot && checkOnly) {
+      const npmCheck = await checkNpmUpdate(readPackageVersion());
+      if (npmCheck.error) {
+        process.stdout.write(
+          `Could not check npm registry (${npmCheck.error}). To update manually, run: npm install -g redlinify@latest (or npx -y redlinify@latest mcp)\n`,
+        );
+      } else if (!npmCheck.published || !npmCheck.latest_version) {
+        process.stdout.write(
+          `Redlinify v${npmCheck.current_version} (not yet published on npm at ${npmCheck.registry_url}). Once published, update via: npm install -g redlinify@latest\n`,
+        );
+      } else if (npmCheck.up_to_date) {
+        process.stdout.write(
+          `Already up to date on npm (v${npmCheck.current_version}; latest v${npmCheck.latest_version}).\n`,
+        );
+      } else {
+        process.stdout.write(
+          `Update available on npm: v${npmCheck.current_version} → v${npmCheck.latest_version}\nRun: npm install -g redlinify@latest (or npx -y redlinify@latest mcp)\n`,
+        );
+      }
+      return;
+    }
+
     const projectRoot = await findProjectRoot(startDir);
     const restartRoots = Array.from(
       new Set([
@@ -119,7 +135,6 @@ async function main(): Promise<void> {
         ...(existsSync(path.join(projectRoot, ".design")) ? [projectRoot] : []),
       ]),
     );
-    const checkOnly = flags.check === "true";
     const result = await runSelfUpdate({
       checkOnly,
       rebuild: flags.rebuild === "true",
