@@ -10,6 +10,7 @@ import {
   readUiMeta,
   stopUiServer,
 } from "./uiDaemon.js";
+import { readPackageVersion } from "./version.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -74,14 +75,149 @@ export function resolveInstallRoot(entryFilePath?: string): string | null {
 }
 
 function readServerVersion(installRoot: string): string {
+  return readPackageVersion(
+    path.join(installRoot, "packages", "server", "package.json"),
+  );
+}
+
+export interface NpmUpdateCheckResult {
+  package_name: string;
+  current_version: string;
+  latest_version: string | null;
+  up_to_date: boolean;
+  published: boolean;
+  registry_url: string;
+  error?: string;
+}
+
+function parseSemver(raw: string): {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string;
+} | null {
+  const cleaned = raw.trim().replace(/^v/, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(
+    cleaned,
+  );
+  if (!m) return null;
+  return {
+    major: Number.parseInt(m[1]!, 10),
+    minor: Number.parseInt(m[2]!, 10),
+    patch: Number.parseInt(m[3]!, 10),
+    prerelease: m[4] ?? "",
+  };
+}
+
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) {
+    return a.localeCompare(b);
+  }
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1;
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1;
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1;
+  if (pa.prerelease === pb.prerelease) return 0;
+  if (!pa.prerelease) return 1;
+  if (!pb.prerelease) return -1;
+  const partsA = pa.prerelease.split(".");
+  const partsB = pb.prerelease.split(".");
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i++) {
+    const x = partsA[i];
+    const y = partsB[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x) ? Number(x) : null;
+    const ny = /^\d+$/.test(y) ? Number(y) : null;
+    if (nx !== null && ny !== null) {
+      if (nx !== ny) return nx < ny ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+export async function checkNpmUpdate(
+  currentVersion: string,
+  options?: {
+    packageName?: string;
+    registryUrl?: string;
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<NpmUpdateCheckResult> {
+  const packageName = options?.packageName ?? "redlinify";
+  const registryUrl = (
+    options?.registryUrl ??
+    process.env.REDLINIFY_NPM_REGISTRY_URL ??
+    "https://registry.npmjs.org"
+  ).replace(/\/+$/, "");
+  const timeoutMs = options?.timeoutMs ?? 5000;
+  const fetchFn = options?.fetchImpl ?? fetch;
+
   try {
-    const pkgPath = path.join(installRoot, "packages", "server", "package.json");
-    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-      version?: unknown;
+    const res = await fetchFn(
+      `${registryUrl}/${encodeURIComponent(packageName)}/latest`,
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+    if (res.status === 404) {
+      return {
+        package_name: packageName,
+        current_version: currentVersion,
+        latest_version: null,
+        up_to_date: true,
+        published: false,
+        registry_url: registryUrl,
+      };
+    }
+    if (!res.ok) {
+      return {
+        package_name: packageName,
+        current_version: currentVersion,
+        latest_version: null,
+        up_to_date: true,
+        published: false,
+        registry_url: registryUrl,
+        error: `HTTP ${res.status}`,
+      };
+    }
+    const body = (await res.json()) as { version?: unknown };
+    if (typeof body.version !== "string" || body.version.trim().length === 0) {
+      return {
+        package_name: packageName,
+        current_version: currentVersion,
+        latest_version: null,
+        up_to_date: true,
+        published: false,
+        registry_url: registryUrl,
+        error: "Invalid npm metadata payload",
+      };
+    }
+    const latestVersion = body.version.trim();
+    return {
+      package_name: packageName,
+      current_version: currentVersion,
+      latest_version: latestVersion,
+      up_to_date: compareSemver(currentVersion, latestVersion) >= 0,
+      published: true,
+      registry_url: registryUrl,
     };
-    return typeof parsed.version === "string" ? parsed.version : "0.4.0";
-  } catch {
-    return "0.4.0";
+  } catch (err) {
+    return {
+      package_name: packageName,
+      current_version: currentVersion,
+      latest_version: null,
+      up_to_date: true,
+      published: false,
+      registry_url: registryUrl,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 

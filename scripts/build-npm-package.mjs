@@ -178,8 +178,12 @@ async function main() {
         types: "./dist/index.d.ts",
         import: "./dist/index.js",
       },
+      "./skill": "./skill/SKILL.md",
     },
     files: ["dist", "ui-dist", "skill", "README.md", "LICENSE"],
+    publishConfig: {
+      access: "public",
+    },
     dependencies: runtimeDeps,
   };
 

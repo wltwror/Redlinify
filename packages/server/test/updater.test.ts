@@ -3,7 +3,13 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveInstallRoot, runSelfUpdate } from "../src/updater.js";
+import {
+  checkNpmUpdate,
+  compareSemver,
+  resolveInstallRoot,
+  runSelfUpdate,
+} from "../src/updater.js";
+import { readPackageVersion } from "../src/version.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -194,5 +200,48 @@ describe("Redlinify self-updater", () => {
     await expect(
       runSelfUpdate({ cliEntryPath: fakeCli, checkOnly: true }),
     ).rejects.toThrow(/npm install -g redlinify@latest/);
+  });
+
+  it("compares semver versions and checks npm registry status cleanly", async () => {
+    expect(readPackageVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    expect(compareSemver("0.4.1", "0.4.0")).toBe(1);
+    expect(compareSemver("0.4.0", "0.4.1")).toBe(-1);
+    expect(compareSemver("v0.4.1", "0.4.1")).toBe(0);
+    expect(compareSemver("0.4.1-beta.1", "0.4.1")).toBe(-1);
+
+    const newer = await checkNpmUpdate("0.4.0", {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ version: "0.4.1" }), { status: 200 }),
+    });
+    expect(newer).toMatchObject({
+      published: true,
+      latest_version: "0.4.1",
+      up_to_date: false,
+    });
+
+    const current = await checkNpmUpdate("0.4.1", {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ version: "0.4.1" }), { status: 200 }),
+    });
+    expect(current).toMatchObject({
+      published: true,
+      latest_version: "0.4.1",
+      up_to_date: true,
+    });
+
+    const unpublished = await checkNpmUpdate("0.4.1", {
+      fetchImpl: async () => new Response("Not Found", { status: 404 }),
+    });
+    expect(unpublished).toMatchObject({
+      published: false,
+      latest_version: null,
+      up_to_date: true,
+    });
+
+    const failed = await checkNpmUpdate("0.4.1", {
+      fetchImpl: async () => new Response("Error", { status: 503 }),
+    });
+    expect(failed.published).toBe(false);
+    expect(failed.error).toBe("HTTP 503");
   });
 });
