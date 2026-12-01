@@ -563,4 +563,125 @@ describe("Redlinify MCP Server (6 lean orthogonal tools)", () => {
     await pinnedClient.close();
     await pinnedServer.close();
   });
+
+  it("exposes MCP prompts and read-only resources without mutating uninitialized directories", async () => {
+    const { storage, client } = await setupMcp();
+    await storage.upsertView({
+      actor: "agent",
+      view: {
+        id: "classes",
+        title: "Classes",
+        diagram_type: "general",
+        direction: "TB",
+        nodes: [
+          {
+            id: "api",
+            kind: "Service",
+            title: "API",
+            status: "approved",
+            locked: true,
+            sections: [],
+          },
+        ],
+        edges: [],
+      },
+    });
+    const thr = await storage.postThreadMessage({
+      target_type: "node",
+      view_id: "classes",
+      target_id: "api",
+      kind: "question",
+      author: "agent",
+      body: "Confirm rate limits?",
+    });
+    await storage.postThreadMessage({
+      thread_id: thr.id,
+      author: "human",
+      body: "100 req/min",
+      resolve: true,
+      resolution_summary: "API limited to 100 req/min",
+    });
+
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((p) => p.name).sort()).toEqual([
+      "draft-architecture",
+      "draft-er-schema",
+      "review-feedback",
+    ]);
+    const archPrompt = await client.getPrompt({
+      name: "draft-architecture",
+      arguments: { focus: "billing", view_id: "billing" },
+    });
+    const promptText = (
+      archPrompt.messages[0]?.content as { type: string; text: string }
+    ).text;
+    expect(promptText).toContain("billing");
+    expect(promptText).toContain("save_view()");
+
+    const { resources } = await client.listResources();
+    expect(resources.map((r) => r.uri)).toContain("redlinify://workspace");
+    expect(resources.map((r) => r.uri)).toContain("redlinify://decisions");
+    expect(resources.map((r) => r.uri)).toContain("redlinify://workflow");
+
+    const { resourceTemplates } = await client.listResourceTemplates();
+    expect(resourceTemplates.map((t) => t.uriTemplate)).toContain(
+      "redlinify://views/{view_id}",
+    );
+
+    const wsRes = await client.readResource({ uri: "redlinify://workspace" });
+    const wsJson = JSON.parse((wsRes.contents[0] as { text: string }).text) as {
+      initialized: boolean;
+      tabs: Array<{ view_id: string }>;
+    };
+    expect(wsJson.initialized).toBe(true);
+    expect(wsJson.tabs.map((t) => t.view_id)).toEqual(["classes"]);
+
+    const viewRes = await client.readResource({
+      uri: "redlinify://views/classes",
+    });
+    const viewJson = JSON.parse(
+      (viewRes.contents[0] as { text: string }).text,
+    ) as { view: { id: string } };
+    expect(viewJson.view.id).toBe("classes");
+
+    const decisionsRes = await client.readResource({
+      uri: "redlinify://decisions",
+    });
+    const decisionsJson = JSON.parse(
+      (decisionsRes.contents[0] as { text: string }).text,
+    ) as { decisions: Array<{ resolution_summary?: string }> };
+    expect(decisionsJson.decisions).toHaveLength(1);
+    expect(decisionsJson.decisions[0]?.resolution_summary).toBe(
+      "API limited to 100 req/min",
+    );
+
+    const guideRes = await client.readResource({ uri: "redlinify://workflow" });
+    const guideText = (guideRes.contents[0] as { text: string }).text;
+    expect(guideText.length).toBeGreaterThan(80);
+
+    // Uninitialized folder must stay clean after workspace resource read
+    const uninitDir = await fs.mkdtemp(path.join(os.tmpdir(), "redlinify-uninit-res-"));
+    const uninitServer = createRedlinifyMcpServer(new DesignStorage(uninitDir), {
+      explicitDir: true,
+    });
+    const uninitClient = new Client({ name: "uninit-client", version: "0.1.0" });
+    const [uC, uS] = InMemoryTransport.createLinkedPair();
+    await Promise.all([uninitServer.connect(uS), uninitClient.connect(uC)]);
+    cleanups.push(async () => {
+      await uninitClient.close();
+      await uninitServer.close();
+      await fs.rm(uninitDir, { recursive: true, force: true });
+    });
+
+    const uninitWs = await uninitClient.readResource({
+      uri: "redlinify://workspace",
+    });
+    const uninitPayload = JSON.parse(
+      (uninitWs.contents[0] as { text: string }).text,
+    ) as { initialized: boolean };
+    expect(uninitPayload.initialized).toBe(false);
+    await expect(
+      fs.access(path.join(uninitDir, ".design")),
+    ).rejects.toThrow();
+  });
 });

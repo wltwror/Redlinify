@@ -4,7 +4,12 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional existing git tag (e.g. v0.4.1) to build and publish"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -17,6 +22,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -28,13 +35,20 @@ jobs:
         run: npm ci
 
       - name: Verify tag matches package version
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
-          if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${PKG_VERSION}" >&2
-            exit 1
+          TARGET_TAG="${INPUT_TAG}"
+          if [ -z "${TARGET_TAG}" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TARGET_TAG="${GITHUB_REF_NAME}"
+          fi
+          if [ -n "${TARGET_TAG}" ]; then
+            TAG_VERSION="${TARGET_TAG#v}"
+            PKG_VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+            if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
+              echo "Tag ${TARGET_TAG} does not match package.json version ${PKG_VERSION}" >&2
+              exit 1
+            fi
           fi
 
       - name: Typecheck
@@ -54,27 +68,36 @@ jobs:
           npm run build:npm
           cd .npm-stage && npm pack
 
-      - name: Publish to npm registry
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        if: github.repository == 'wltwror/Redlinify' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '')
         run: |
-          if [ -z "${NPM_TOKEN:-}" ]; then
-            echo "NPM_TOKEN secret is not configured; skipping npm publish." >> "$GITHUB_STEP_SUMMARY"
-            echo "Add NPM_TOKEN in repository Settings -> Secrets and variables -> Actions, then re-run this workflow or publish .npm-stage." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          npm config set //registry.npmjs.org/:_authToken "${NPM_TOKEN}"
-          trap 'npm config delete //registry.npmjs.org/:_authToken || true' EXIT
+          npm install -g npm@latest
+          npm --version
+
+      - name: Publish to npm registry
+        if: github.repository == 'wltwror/Redlinify' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '')
+        env:
+          BOOTSTRAP_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
           cd .npm-stage
-          npm publish --provenance --access public
+          if [ -n "${BOOTSTRAP_NPM_TOKEN:-}" ]; then
+            npm config set //registry.npmjs.org/:_authToken "${BOOTSTRAP_NPM_TOKEN}"
+            trap 'npm config delete //registry.npmjs.org/:_authToken || true' EXIT
+            npm publish --provenance --access public
+          else
+            # Uses npm Trusted Publishing via GitHub Actions OIDC (id-token: write)
+            npm publish --provenance --access public
+          fi
 
       - name: Create or update GitHub Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.repository == 'wltwror/Redlinify' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" .npm-stage/redlinify-*.tgz --clobber
+          TARGET_TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if gh release view "${TARGET_TAG}" >/dev/null 2>&1; then
+            gh release upload "${TARGET_TAG}" .npm-stage/redlinify-*.tgz --clobber
           else
-            gh release create "${GITHUB_REF_NAME}" .npm-stage/redlinify-*.tgz --generate-notes --title "${GITHUB_REF_NAME}"
+            gh release create "${TARGET_TAG}" .npm-stage/redlinify-*.tgz --generate-notes --title "${TARGET_TAG}"
           fi

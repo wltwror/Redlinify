@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCb, spawn } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -179,6 +180,57 @@ async function testMcpStdio(cliJs, sandboxDir, prefsPath) {
       "save_view",
       "sync_code_refs",
     ]);
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "prompts/list",
+        params: {},
+      })}\n`,
+    );
+    const promptsResp = await waitForMessage((m) => m.id === 3, "prompts/list");
+    const promptNames = (promptsResp.result?.prompts ?? [])
+      .map((p) => p.name)
+      .sort();
+    assert.deepEqual(promptNames, [
+      "draft-architecture",
+      "draft-er-schema",
+      "review-feedback",
+    ]);
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "resources/list",
+        params: {},
+      })}\n`,
+    );
+    const resourcesResp = await waitForMessage((m) => m.id === 4, "resources/list");
+    const resourceUris = (resourcesResp.result?.resources ?? []).map(
+      (r) => r.uri,
+    );
+    assert.ok(resourceUris.includes("redlinify://workspace"));
+    assert.ok(resourceUris.includes("redlinify://decisions"));
+    assert.ok(resourceUris.includes("redlinify://workflow"));
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "resources/templates/list",
+        params: {},
+      })}\n`,
+    );
+    const templatesResp = await waitForMessage(
+      (m) => m.id === 5,
+      "resources/templates/list",
+    );
+    const templateUris = (templatesResp.result?.resourceTemplates ?? []).map(
+      (t) => t.uriTemplate,
+    );
+    assert.ok(templateUris.includes("redlinify://views/{view_id}"));
   } finally {
     try {
       child.stdin.end();
@@ -262,15 +314,59 @@ async function main() {
       true,
     );
 
-    // 3. update --check must cleanly direct npm/npx users to npm install
+    // 3. update --check queries npm registry on packaged installs; update cleanly directs to npm install
+    const stubServer = http.createServer((req, res) => {
+      if (req.url === "/redlinify/latest") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ name: "redlinify", version: "9.9.9" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
+    const stubAddr = stubServer.address();
+    const stubPort = typeof stubAddr === "object" && stubAddr ? stubAddr.port : 0;
+    try {
+      const checkOut = await execFile(process.execPath, [cliJs, "update", "--check"], {
+        env: {
+          ...process.env,
+          REDLINIFY_NPM_REGISTRY_URL: `http://127.0.0.1:${stubPort}`,
+        },
+      });
+      assert.match(checkOut.stdout, /Update available on npm:.*9\.9\.9/);
+      assert.match(checkOut.stdout, /npm install -g redlinify@latest/);
+    } finally {
+      await new Promise((resolve) => stubServer.close(resolve));
+    }
+
     let updateErr = "";
     try {
-      await execFile(process.execPath, [cliJs, "update", "--check"]);
-      assert.fail("Expected update --check on packaged npm install to exit non-zero");
+      await execFile(process.execPath, [cliJs, "update"]);
+      assert.fail("Expected update on packaged npm install to exit non-zero");
     } catch (err) {
       updateErr = String(err.stderr ?? err.message ?? "");
     }
     assert.match(updateErr, /npm install -g redlinify@latest/);
+
+    // 3b. Programmatic ESM import exposes shared & server API cleanly
+    const importCheck = await execFile(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        [
+          'import assert from "node:assert/strict";',
+          'import { DesignStorage, createRedlinifyMcpServer, createWebServer, readPackageVersion } from "redlinify";',
+          'assert.equal(typeof DesignStorage, "function");',
+          'assert.equal(typeof createRedlinifyMcpServer, "function");',
+          'assert.equal(typeof createWebServer, "function");',
+          `assert.equal(readPackageVersion(), ${JSON.stringify(rootPkg.version)});`,
+        ].join(" "),
+      ],
+      { cwd: consumerDir },
+    );
+    assert.equal(importCheck.stderr.trim(), "");
 
     // 4. ui server serves bundled ui-dist HTML and preferences API
     const port = await pickFreePort();

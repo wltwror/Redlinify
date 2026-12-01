@@ -10,11 +10,11 @@ This document captures architectural invariants, conventions, and verification c
 * `examples/coffee-shop/` & `examples/fleet-er/` — Standalone sample `.design/` workspaces (General & Crow's Foot ER) kept separate from Redlinify's own `.design/` architecture views.
 * `e2e/` — Headless Chromium Playwright E2E suite (`npm run test:e2e`).
 * `packages/shared` (`@redlinify/shared`) — Zod v4 schemas, canonical hashing, semantic diff engine, lock/patch guards, errors, and atomic filesystem (`atomicFs.ts`) / lock (`fileLock.ts`) `.design/` storage (`storage.ts`). Exports `@redlinify/shared/browser` (Node-free subset) for the UI.
-* `packages/server` (`@redlinify/server`) — CLI (`redlinify init|mcp|ui|stop|update`), stdio MCP server (6 lean orthogonal tools with built-in workflow `instructions`, `readOnlyHint` annotations, compact non-echoing write responses, and detached `.design/.ui-server.json` auto-UI launcher), and loopback HTTP/WebSocket server (`127.0.0.1:4173`) with `chokidar` self-echo suppression.
+* `packages/server` (`@redlinify/server`) — CLI (`redlinify init|mcp|ui|stop|update`), shared `version.ts` helper, stdio MCP server (6 lean orthogonal tools, 3 workflow prompts, 4 read-only `redlinify://` resources/templates with built-in `instructions`, `readOnlyHint` annotations, compact non-echoing write responses, and detached `.design/.ui-server.json` auto-UI launcher), npm-aware `update --check`, public library re-exports (`index.ts`), and loopback HTTP/WebSocket server (`127.0.0.1:4173`) with `chokidar` self-echo suppression.
 * `packages/ui` (`@redlinify/ui`) — React 19 + Vite + `@xyflow/react` + lazy-loaded `elkjs` + Tailwind CSS browser workbench supporting structured architecture cards, `"decision"`/`"terminal"`/`"store"` flowchart shapes, and Crow's Foot ER diagrams, Dark/Light + Dots/Grid themes, scrollable tab bar (`Tab`/`Shift+Tab`/`1`–`9`), canvas shortcuts (`n` new box at cursor, `r` auto-layout, `Space` fit view / `Space+drag` pan, `Shift+0`/`Ctrl+0` 100% zoom), cooldown-guarded drawer/filter toggles, typo-tolerant fuzzy search, diagram export (`PNG`/`SVG`/`Mermaid`/`JSON`), Vite `manualChunks` splitting, and unit tests in `packages/ui/test/`.
 * `scripts/install.sh` & `scripts/install.ps1` — One-line installers (macOS/Linux/WSL and Windows PowerShell) that clone/fast-forward `~/.redlinify`, build, and link `redlinify` while keeping `.git` intact for `redlinify update`.
-* `scripts/build-npm-package.mjs` & `scripts/test-npm-pack.mjs` — Stages self-contained `.npm-stage/` npm bundle (`dist/`, rewritten `_shared/`, `ui-dist/`, `skill/`) and verifies tarball install + standalone CLI/UI/MCP execution (`npm run build:npm`, `npm run test:npm-pack`).
-* `.github/workflows/ci.yml` & `.github/workflows/release.yml` — Cross-OS verification + Playwright E2E and tag-triggered npm/GitHub Release pipeline.
+* `scripts/build-npm-package.mjs`, `scripts/test-npm-pack.mjs`, & `scripts/bump-version.mjs` — Stages self-contained `.npm-stage/` npm bundle (`dist/`, rewritten `_shared/`, `ui-dist/`, `skill/`), verifies tarball install + programmatic ESM imports + standalone CLI/UI/MCP execution (`npm run build:npm`, `npm run test:npm-pack`), and bumps all workspace manifests + `package-lock.json` consistently (`npm run version:bump -- <semver>`).
+* `.github/workflows/ci.yml` & `.github/workflows/release.yml` — Cross-OS verification + Playwright E2E and tag/dispatch-triggered npm (OIDC Trusted Publishing or bootstrap `NPM_TOKEN`) + GitHub Release pipeline.
 * `skill/SKILL.md` — Agent workflow skill instructions.
 
 ---
@@ -72,4 +72,5 @@ npm test              # Run Vitest test suites (shared + server + ui)
 npm run test:npm-pack # Pack .npm-stage/ tarball, install in temp consumer, verify CLI/UI/MCP
 npm run test:e2e      # Run Playwright Chromium E2E checks against built UI
 npm run update        # Self-update local clone, rebuild, and restart active UI
+npm run version:bump -- <semver> # Synchronize version across workspace manifests & lockfile
 ```
