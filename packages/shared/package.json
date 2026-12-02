@@ -1,6 +1,6 @@
 {
   "name": "@redlinify/shared",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Shared Zod schemas, canonical hashing, semantic diff engine, and locked atomic storage for Redlinify.",
   "homepage": "https://github.com/wltwror/Redlinify#readme",
   "repository": {

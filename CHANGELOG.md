@@ -2,6 +2,16 @@
 
 All notable changes to **Redlinify** are documented in this file.
 
+## [0.4.2] — 2026-12-02
+
+### Added
+- **Official MCP Registry Manifest & Automated Publish**: Added `server.json` (`io.github.wltwror/redlinify`) synced via `npm run version:bump`, `mcpName` in the published npm manifest, expanded npm discoverability keywords, and automated passwordless `mcp-publisher` publishing over GitHub OIDC in `release.yml`.
+- **Open-Source Documentation & GitHub Templates**: Added `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub issue/PR templates, and `dependabot.yml`, plus updated `README.md` with an npm version badge, `claude mcp add` one-liner, MCP prompts/resources docs, and `v0.4.0` shortcuts / My Edits revert documentation.
+
+### Fixed
+- **npmjs.com README Visuals & `bin` Normalization**: Rewrote `<picture>`, `docs/media/*` (using light-mode SVGs), video links, and repository document links to absolute GitHub URLs in staged npm tarballs, and normalized `bin.redlinify` to `dist/cli.js` to eliminate npm 12 publish warnings.
+- **Content-Hash WebSocket Self-Write Suppression**: Replaced timestamp-only self-write tracking in `packages/server/src/web.ts` with SHA-256 content-hash verification (`withSelfWrite`/`classifyOrigin`) and per-resource origin tracking so immediate post-UI external edits classify accurately.
+
 ## [0.4.1] — 2026-12-01
 
 ### Added
