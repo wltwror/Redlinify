@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/wltwror/Redlinify/actions/workflows/ci.yml"><img src="https://github.com/wltwror/Redlinify/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/redlinify"><img src="https://img.shields.io/npm/v/redlinify.svg?color=cb3837" alt="npm version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <a href="#zero-friction-setup"><img src="https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg" alt="Node >= 22" /></a>
   <a href="#development--architecture"><img src="https://img.shields.io/badge/TypeScript-strict-3178c6.svg" alt="Strict TypeScript" /></a>
@@ -162,9 +163,13 @@ Resolved architectural threads move cleanly into the searchable **Decision Log**
 
 Requires **Node.js >= 22.12.0** and **Git**.
 
-### Option 1: Zero-Install via `npx` / `npm` *(published starting `v0.3.0`)*
+### Option 1: Zero-Install via `npx` / `npm`
 
 Add Redlinify directly to **Claude Code**, **Cursor**, **OpenCode**, or any MCP client—no global clone required:
+
+```bash
+claude mcp add redlinify -- npx -y redlinify mcp   # Claude Code one-liner
+```
 
 ```json
 {
@@ -178,7 +183,8 @@ Add Redlinify directly to **Claude Code**, **Cursor**, **OpenCode**, or any MCP 
 ```
 
 ```bash
-npm install -g redlinify   # Optional global install (`redlinify mcp`, `redlinify ui`, `redlinify init`)
+npm install -g redlinify          # Optional global install (`redlinify mcp`, `redlinify ui`, `redlinify init`)
+npx -y redlinify update --check   # Check for newer releases on npm without modifying your local setup
 ```
 
 ### Option 2: Self-Updating Source Install (`curl` / PowerShell)
@@ -279,6 +285,11 @@ Redlinify exposes **6 orthogonal tools** (`~1.96k` startup tokens including work
 | `post_thread` | `Write` | Open an anchored thread (`question`, `change_request`, `decision`, `drift_alert`), reply, reopen, or resolve with a 1-line ADR `resolution_summary`. |
 | `sync_code_refs` | `Write` | Link source `code_refs` (`path:symbol`) and update `implemented` / `drifted` status on nodes (including locked ones) without clobbering unrelated edits. |
 
+### MCP Prompts & Resources
+
+* **Workflow Prompts (3)**: `draft-architecture` *(optional `focus`, `view_id`)*, `draft-er-schema` *(optional `domain`, `view_id`)*, and `review-feedback`.
+* **Read-Only Resources (4)**: `redlinify://workspace` *(workspace metadata & pending feedback)*, `redlinify://decisions` *(resolved ADRs)*, `redlinify://workflow` *(agent loop reference)*, and the template `redlinify://views/{view_id}`.
+
 ---
 
 <details id="canvas--keyboard-controls">
@@ -291,12 +302,15 @@ Redlinify exposes **6 orthogonal tools** (`~1.96k` startup tokens including work
 | Select element & open inspector | Click a box/entity or relationship line |
 | Multi-select boxes | `Ctrl+Click` / `Cmd+Click` (or `Shift+Drag` marquee) |
 | Pan canvas | 2-finger swipe / scroll (`Scroll: Pan`, default), drag canvas or `Space+Drag`, `Shift+Scroll`, or `Arrow` keys (tap for precision, hold for accelerated cruise, `Shift+Arrow` fast) |
-| Zoom canvas | Pinch / `Ctrl+Scroll` / `Cmd+Scroll` in `Pan` mode, plain scroll wheel in `Zoom` mode (bottom-left `Scroll: Pan \| Zoom` switch), `+`/`-`, `1` (100%), `0` or `Shift+1` (Fit View) |
+| Zoom canvas | Pinch / `Ctrl+Scroll` / `Cmd+Scroll` in `Pan` mode, plain scroll wheel in `Zoom` mode (bottom-left `Scroll: Pan \| Zoom` switch), `+`/`-`, `Shift+0` or `Ctrl+0` / `Cmd+0` (100%), `Space` tap / `0` / `Shift+1` (Fit View) |
 | Connect two nodes | Drag from any 4-sided handle to another node |
 | Bend or split an edge | Select a line and drag its midpoint or segment split handles |
 | Inline edit title / entry / attribute | Double-click text inside an unlocked card (clear text + `Enter` deletes entries & ER attributes) |
-| Cycle tabs | `Tab` / `Shift+Tab` |
+| Quick auto-layout | `r` (or Canvas Dock `Auto-Layout`) |
+| Add box / entity at cursor | `n` |
+| Cycle / jump tabs | `Tab` / `Shift+Tab`, or `1`–`9` |
 | Quick search / jump | `Ctrl+K` / `Cmd+K` or `/` (typo-tolerant fuzzy search across views, boxes, attributes, edges & threads) |
+| Review & revert pending edits | Open **My Edits** drawer tab for inline field/node diffs and per-item revert, or right-click a modified element → `Revert to Unmodified` |
 | Export active diagram | Top-right `Export` button (`PNG 2× HD`, `SVG`, `Mermaid .mmd`, `Copy Mermaid`, `JSON`) |
 | Quick actions menu | Right-click canvas (`Add Box Here`, `Add Shape…`), tab, card, or edge (`Change Shape…`) |
 | Canvas editing toolbar | Floating bottom-center Canvas Dock (`+ ▾` quick-add & shape picker, `Undo`/`Redo`, `TB`/`LR` direction, `Auto-Layout`) |
@@ -337,6 +351,6 @@ Redlinify was inspired by discovering the **Archify** project and wanting direct
 
 ## Issues & License
 
-Bug reports and PRs are welcome—run `npm run typecheck && npm run build && npm test` before submitting.
+Bug reports and PRs are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [SECURITY.md](SECURITY.md), and run `npm run typecheck && npm run build && npm test` before submitting.
 
 [MIT](LICENSE) © 2026 Vojtěch Faltus

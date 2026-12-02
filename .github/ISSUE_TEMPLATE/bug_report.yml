@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a bug in the Redlinify CLI, MCP server, or browser workbench
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting a bug! Please include exact versions and reproduction steps so we can fix it quickly.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `npx -y redlinify ...`
+        2. Click / call ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: Redlinify version, Node.js version (`node -v`), OS, and MCP client (if applicable)
+      placeholder: "redlinify 0.4.1, Node v22.12.0, Ubuntu 24.04, Claude Code"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      render: shell

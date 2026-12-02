@@ -252,6 +252,54 @@ async function main() {
     { cwd: REPO_ROOT },
   );
 
+  const stagedPkg = JSON.parse(
+    await fs.readFile(path.join(STAGE_DIR, "package.json"), "utf8"),
+  );
+  const stagedReadme = await fs.readFile(
+    path.join(STAGE_DIR, "README.md"),
+    "utf8",
+  );
+  const serverJson = JSON.parse(
+    await fs.readFile(path.join(REPO_ROOT, "server.json"), "utf8"),
+  );
+
+  assert.equal(stagedPkg.bin?.redlinify, "dist/cli.js");
+  assert.equal(stagedPkg.mcpName, "io.github.wltwror/redlinify");
+  assert.equal(serverJson.name, stagedPkg.mcpName);
+  assert.equal(serverJson.version, rootPkg.version);
+  assert.equal(serverJson.packages?.[0]?.version, rootPkg.version);
+  assert.ok(
+    typeof serverJson.description === "string" &&
+      serverJson.description.length > 0 &&
+      serverJson.description.length <= 100,
+    "server.json description must be 1..100 characters",
+  );
+  assert.equal(stagedReadme.includes('src="docs/media/'), false);
+  assert.equal(stagedReadme.includes('srcset="docs/media/'), false);
+  assert.equal(stagedReadme.includes("<picture"), false);
+  assert.equal(
+    stagedReadme.includes("https://github.com/user-attachments/assets/"),
+    false,
+  );
+  assert.ok(
+    stagedReadme.includes(
+      "https://raw.githubusercontent.com/wltwror/Redlinify/main/docs/media/logo-light.svg",
+    ),
+    "Staged npm README must rewrite logo image to light-mode GitHub raw URL",
+  );
+  assert.ok(
+    stagedReadme.includes(
+      "https://raw.githubusercontent.com/wltwror/Redlinify/main/docs/media/workflow-light.svg",
+    ),
+    "Staged npm README must rewrite workflow image to light-mode GitHub raw URL",
+  );
+  assert.ok(
+    stagedReadme.includes(
+      "https://raw.githubusercontent.com/wltwror/Redlinify/main/docs/media/screenshot-architecture-dark.webp",
+    ),
+    "Staged npm README must rewrite screenshot URLs to GitHub raw URLs",
+  );
+
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "redlinify-pack-"));
   const packDir = path.join(tmpDir, "pack");
   const consumerDir = path.join(tmpDir, "consumer");

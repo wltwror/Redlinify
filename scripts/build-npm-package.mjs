@@ -46,6 +46,53 @@ function toPosixRelativeImport(fromFile, targetFile) {
   return rel;
 }
 
+const REPO_RAW_BASE = "https://raw.githubusercontent.com/wltwror/Redlinify/main";
+const REPO_BLOB_BASE = "https://github.com/wltwror/Redlinify/blob/main";
+
+function transformReadmeForNpm(raw) {
+  let out = raw.replace(
+    /<picture>\s*([\s\S]*?)<\/picture>/g,
+    (full, inner) => {
+      const imgMatch = inner.match(
+        /<img\s+((?:"[^"]*"|'[^']*'|[^>"'/])+?)\s*\/?>/,
+      );
+      if (!imgMatch) return full;
+      const normalizedAttrs = imgMatch[1]
+        .replace(/\bdocs\/media\/logo-dark\.svg\b/g, "docs/media/logo-light.svg")
+        .replace(
+          /\bdocs\/media\/workflow-dark\.svg\b/g,
+          "docs/media/workflow-light.svg",
+        );
+      return `<img ${normalizedAttrs} />`;
+    },
+  );
+
+  out = out.replace(
+    /docs\/media\/([A-Za-z0-9._-]+)/g,
+    `${REPO_RAW_BASE}/docs/media/$1`,
+  );
+
+  out = out.replace(
+    /^https:\/\/github\.com\/user-attachments\/assets\/40982a94-da08-44c5-9ba0-dae41d199ee0\s*$/m,
+    `<p align="center"><a href="https://github.com/wltwror/Redlinify#see-it-in-action"><strong>&#9654; Watch the interactive walkthrough video on GitHub</strong></a></p>`,
+  );
+
+  for (const relDoc of [
+    "LICENSE",
+    "docs/SPEC.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+  ]) {
+    out = out
+      .replaceAll(`href="${relDoc}"`, `href="${REPO_BLOB_BASE}/${relDoc}"`)
+      .replaceAll(`](${relDoc})`, `](${REPO_BLOB_BASE}/${relDoc})`);
+  }
+
+  return out;
+}
+
 async function main() {
   const rootPkg = await readJson(path.join(REPO_ROOT, "package.json"));
   const sharedPkg = await readJson(
@@ -57,12 +104,15 @@ async function main() {
   const uiPkg = await readJson(
     path.join(REPO_ROOT, "packages", "ui", "package.json"),
   );
+  const serverManifest = await readJson(path.join(REPO_ROOT, "server.json"));
 
   const versions = new Map([
     ["package.json", rootPkg.version],
     ["packages/shared/package.json", sharedPkg.version],
     ["packages/server/package.json", serverPkg.version],
     ["packages/ui/package.json", uiPkg.version],
+    ["server.json", serverManifest.version],
+    ["server.json#packages[0]", serverManifest.packages?.[0]?.version],
   ]);
   const uniqueVersions = new Set(versions.values());
   if (uniqueVersions.size !== 1 || !rootPkg.version) {
@@ -70,6 +120,11 @@ async function main() {
       .map(([k, v]) => `${k}=${String(v)}`)
       .join(", ");
     throw new Error(`Workspace package versions must match exactly: ${summary}`);
+  }
+  if (serverManifest.name !== "io.github.wltwror/redlinify") {
+    throw new Error(
+      `Unexpected server.json name "${String(serverManifest.name)}" (expected "io.github.wltwror/redlinify")`,
+    );
   }
 
   const sharedDist = path.join(REPO_ROOT, "packages", "shared", "dist");
@@ -100,9 +155,11 @@ async function main() {
   await fs.cp(serverDist, stageDist, { recursive: true });
   await fs.cp(sharedDist, stageShared, { recursive: true });
   await fs.cp(uiDist, stageUiDist, { recursive: true });
-  await fs.cp(
-    path.join(REPO_ROOT, "README.md"),
+  const rawReadme = await fs.readFile(path.join(REPO_ROOT, "README.md"), "utf8");
+  await fs.writeFile(
     path.join(STAGE_DIR, "README.md"),
+    transformReadmeForNpm(rawReadme),
+    "utf8",
   );
   await fs.cp(
     path.join(REPO_ROOT, "LICENSE"),
@@ -158,6 +215,7 @@ async function main() {
 
   const publishManifest = {
     name: "redlinify",
+    mcpName: serverManifest.name,
     version: rootPkg.version,
     description: rootPkg.description,
     homepage: rootPkg.homepage,
@@ -169,7 +227,7 @@ async function main() {
     type: "module",
     engines: rootPkg.engines,
     bin: {
-      redlinify: "./dist/cli.js",
+      redlinify: "dist/cli.js",
     },
     main: "./dist/index.js",
     types: "./dist/index.d.ts",
