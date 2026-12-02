@@ -161,33 +161,168 @@ Resolved architectural threads move cleanly into the searchable **Decision Log**
 
 ## Zero-Friction Setup
 
-Requires **Node.js >= 22.12.0** and **Git**.
+Requires **Node.js >= 22.12.0** and **Git**. Published on **npm** (`redlinify`) and the **Official MCP Registry** (`io.github.wltwror/redlinify`).
 
-### Option 1: Zero-Install via `npx` / `npm`
+### Standard Config (`npx` — Zero Install)
 
-Add Redlinify directly to **Claude Code**, **Cursor**, **OpenCode**, or any MCP client—no global clone required:
-
-```bash
-claude mcp add redlinify -- npx -y redlinify mcp   # Claude Code one-liner
-```
+Works across most MCP clients with no global clone required:
 
 ```json
 {
   "mcpServers": {
     "redlinify": {
       "command": "npx",
-      "args": ["-y", "redlinify", "mcp"]
+      "args": ["-y", "redlinify@latest", "mcp"]
     }
   }
 }
 ```
 
+[<img src="https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install in VS Code">](https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522redlinify%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522redlinify%2540latest%2522%252C%2522mcp%2522%255D%257D)
+[<img src="https://img.shields.io/badge/VS_Code_Insiders-Install_MCP-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install in VS Code Insiders">](https://insiders.vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522redlinify%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522redlinify%2540latest%2522%252C%2522mcp%2522%255D%257D)
+[<img src="https://img.shields.io/badge/Cursor-Install_MCP-111827?style=flat-square&logo=cursor&logoColor=white" alt="Install in Cursor">](https://cursor.com/en/install-mcp?name=redlinify&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInJlZGxpbmlmeUBsYXRlc3QiLCJtY3AiXX0%3D)
+
+### Client Setup Guides
+
+<details>
+<summary><strong>Antigravity (<code>agy</code>)</strong> — CLI or toggleable plugin</summary>
+
+Register via the `agy` CLI (include `--` so `-y` is forwarded to `npx`):
+
 ```bash
-npm install -g redlinify          # Optional global install (`redlinify mcp`, `redlinify ui`, `redlinify init`)
-npx -y redlinify update --check   # Check for newer releases on npm without modifying your local setup
+agy mcp add redlinify -- npx -y redlinify@latest mcp
+agy mcp enable redlinify    # or: agy mcp disable redlinify
 ```
 
-### Option 2: Self-Updating Source Install (`curl` / PowerShell)
+If you install globally (`npm install -g redlinify@latest`), you can run `agy mcp add redlinify redlinify mcp`, or bundle `mcp_config.json` (`"command": "redlinify", "args": ["mcp"]`) plus the included skill (`$(npm root -g)/redlinify/skill`) inside `~/.gemini/config/plugins/redlinify/` and toggle both together with `agy plugin enable redlinify` / `agy plugin disable redlinify`.
+
+</details>
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+claude mcp add redlinify -- npx -y redlinify@latest mcp
+```
+
+Pass `--scope project` (or add the standard config above to `.mcp.json`) to share the configuration in a repository.
+
+</details>
+
+<details>
+<summary><strong>Claude Desktop</strong></summary>
+
+Open **Settings → Developer → Edit Config** (`claude_desktop_config.json`) and add the standard config above under `"mcpServers"`.
+
+</details>
+
+<details>
+<summary><strong>Cursor</strong></summary>
+
+Click the **Install in Cursor** button above, or add the standard config in `.cursor/mcp.json` / **Cursor Settings → MCP → Add new MCP Server** (`command` type).
+
+</details>
+
+<details>
+<summary><strong>VS Code &amp; GitHub Copilot</strong></summary>
+
+Click **Install in VS Code** / **VS Code Insiders** above, run the CLI helper:
+
+```bash
+code --add-mcp '{"name":"redlinify","command":"npx","args":["-y","redlinify@latest","mcp"]}'
+```
+
+Or add `.vscode/mcp.json` to your workspace:
+
+```json
+{
+  "servers": {
+    "redlinify": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "redlinify@latest", "mcp"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>OpenAI Codex</strong></summary>
+
+```bash
+codex mcp add redlinify -- npx -y redlinify@latest mcp
+```
+
+Or add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.redlinify]
+command = "npx"
+args = ["-y", "redlinify@latest", "mcp"]
+```
+
+</details>
+
+<details>
+<summary><strong>OpenCode</strong></summary>
+
+Add to `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "redlinify": {
+      "type": "local",
+      "command": ["npx", "-y", "redlinify@latest", "mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Gemini CLI</strong></summary>
+
+```bash
+gemini mcp add redlinify npx -y redlinify@latest mcp
+```
+
+Or add the standard config above to `~/.gemini/settings.json`.
+
+</details>
+
+<details>
+<summary><strong>Windsurf &amp; Cline</strong></summary>
+
+Add the standard config above to `~/.codeium/windsurf/mcp_config.json` (Windsurf) or `cline_mcp_settings.json` (Cline).
+
+</details>
+
+### Global npm Install &amp; Bundled Skill *(Faster Startup / Offline CLI)*
+
+```bash
+npm install -g redlinify@latest   # Installs global `redlinify` binary + bundled `skill/SKILL.md`
+npx -y redlinify update --check   # Check npm for newer releases without modifying local state
+```
+
+After a global install, you can swap `"command": "redlinify"` and `"args": ["mcp"]` in any client config, and point agent skill folders to `$(npm root -g)/redlinify/skill/SKILL.md` *(also exported as `redlinify/skill`)*.
+
+### Your First Prompt
+
+Ask your coding agent inside any Git repository:
+
+> *"Draft a system architecture diagram for this repo in Redlinify and pin any open design questions."*
+
+* Built-in MCP instructions teach your agent how to draft views, pin questions, respect violet locks, and resolve decisions automatically.
+* On the first diagram write, Redlinify initializes `.design/` and spawns the detached loopback UI daemon (`127.0.0.1:4173`), returning `ui_url`.
+
+<details>
+<summary>Self-updating Git install (<code>curl</code> / PowerShell)</summary>
 
 **macOS / Linux / WSL:**
 
@@ -203,27 +338,15 @@ irm https://raw.githubusercontent.com/wltwror/Redlinify/main/scripts/install.ps1
 
 The installer clones Redlinify into `~/.redlinify`, builds all packages, and links `redlinify` cleanly (falling back to `~/.local/bin/redlinify` without `sudo` if global `npm link` is restricted). With the Git-clone install:
 
-```json
-{
-  "mcpServers": {
-    "redlinify": {
-      "command": "redlinify",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
 ```bash
 redlinify update          # Pull latest changes, install deps if changed, rebuild & refresh active UI
 redlinify update --check  # Preview available updates without modifying your local setup
 ```
 
-* Built-in MCP instructions teach your agent how to draft views, pin questions, respect violet locks, and resolve decisions automatically.
-* On the first diagram write in any Git repo, Redlinify initializes `.design/` and spawns the detached loopback UI daemon (`127.0.0.1:4173`), returning `ui_url`.
+</details>
 
 <details>
-<summary>Manual install, setup without global link, &amp; CLI commands</summary>
+<summary>Manual source build &amp; all CLI commands</summary>
 
 ```bash
 git clone https://github.com/wltwror/Redlinify.git
@@ -243,15 +366,15 @@ npm link -w @redlinify/server
 ```
 
 ```bash
-redlinify mcp --open --dir /path/to/repo   # Start MCP + auto-open browser immediately
-redlinify mcp --no-ui --dir /path/to/repo  # Headless MCP without auto-starting the UI
-redlinify ui --open --dir /path/to/repo    # Launch workbench UI standalone
+redlinify mcp --open --dir /path/to/repo       # Start MCP + auto-open browser immediately
+redlinify mcp --no-ui --dir /path/to/repo      # Headless MCP without auto-starting the UI
+redlinify ui --open --dir /path/to/repo        # Launch workbench UI standalone
 redlinify ui --open --dir examples/coffee-shop # Try the standalone Coffee Shop sandbox
 redlinify ui --open --dir examples/fleet-er    # Try the standalone Fleet ER sandbox
-redlinify stop --dir /path/to/repo         # Stop the detached UI daemon
-redlinify init --dir /path/to/repo         # Pre-initialize .design/ explicitly
-redlinify update                           # Self-update clone, rebuild & restart active UI (or `npm run update`)
-redlinify update --check                   # Check if updates are available on origin
+redlinify stop --dir /path/to/repo             # Stop the detached UI daemon
+redlinify init --dir /path/to/repo             # Pre-initialize .design/ explicitly
+redlinify update                               # Self-update clone (or show npm upgrade hint)
+redlinify update --check                       # Check npm or git origin for updates
 ```
 
 </details>
