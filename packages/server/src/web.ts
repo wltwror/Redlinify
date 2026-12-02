@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -220,23 +221,109 @@ export async function createWebServer(
   const { storage, uiDistDir } = options;
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? 4173;
-  const recentSelfWrites = new Map<string, number>();
+  interface SelfWriteEntry {
+    seq: number;
+    expiresAt: number;
+    inFlight: boolean;
+    contentHash?: string;
+  }
 
-  function markSelfWrite(...relPaths: string[]): void {
-    const expiresAt = Date.now() + SELF_WRITE_TTL_MS;
-    for (const rel of relPaths) {
-      recentSelfWrites.set(rel.replace(/\\/g, "/"), expiresAt);
+  let selfWriteSeq = 0;
+  const recentSelfWrites = new Map<string, SelfWriteEntry>();
+
+  async function hashDesignFile(relPath: string): Promise<string> {
+    try {
+      const buf = await fs.readFile(path.join(storage.designDir, relPath));
+      return createHash("sha256").update(buf).digest("hex");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return "__DELETED__";
+      }
+      throw err;
     }
   }
 
-  function isSelfWrite(relPath: string): boolean {
+  async function withSelfWrite<T>(
+    relPaths: string[],
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const seq = ++selfWriteSeq;
+    const normalizedPaths = relPaths.map((rel) => rel.replace(/\\/g, "/"));
+    const startExpiresAt = Date.now() + SELF_WRITE_TTL_MS;
+    for (const rel of normalizedPaths) {
+      recentSelfWrites.set(rel, {
+        seq,
+        expiresAt: startExpiresAt,
+        inFlight: true,
+      });
+    }
+
+    try {
+      const result = await fn();
+      const doneExpiresAt = Date.now() + SELF_WRITE_TTL_MS;
+      for (const rel of normalizedPaths) {
+        const contentHash = await hashDesignFile(rel);
+        const current = recentSelfWrites.get(rel);
+        if (current && current.seq === seq) {
+          recentSelfWrites.set(rel, {
+            seq,
+            expiresAt: doneExpiresAt,
+            inFlight: false,
+            contentHash,
+          });
+        }
+      }
+      return result;
+    } catch (err) {
+      for (const rel of normalizedPaths) {
+        const current = recentSelfWrites.get(rel);
+        if (current && current.seq === seq) {
+          recentSelfWrites.delete(rel);
+        }
+      }
+      throw err;
+    }
+  }
+
+  async function recordSelfWrite(relPath: string): Promise<void> {
+    const seq = ++selfWriteSeq;
+    const normalized = relPath.replace(/\\/g, "/");
+    const contentHash = await hashDesignFile(normalized);
+    recentSelfWrites.set(normalized, {
+      seq,
+      expiresAt: Date.now() + SELF_WRITE_TTL_MS,
+      inFlight: false,
+      contentHash,
+    });
+  }
+
+  async function classifyOrigin(relPath: string): Promise<WsOrigin> {
     const normalized = relPath.replace(/\\/g, "/");
     const now = Date.now();
-    for (const [key, exp] of recentSelfWrites.entries()) {
-      if (exp < now) recentSelfWrites.delete(key);
+    for (const [key, entry] of recentSelfWrites.entries()) {
+      if (entry.expiresAt < now) {
+        recentSelfWrites.delete(key);
+      }
     }
-    const exp = recentSelfWrites.get(normalized);
-    return exp !== undefined && exp >= now;
+
+    const entry = recentSelfWrites.get(normalized);
+    if (!entry || entry.expiresAt < now) {
+      return "external";
+    }
+    if (entry.inFlight) {
+      return "ui";
+    }
+
+    const diskHash = await hashDesignFile(normalized);
+    if (diskHash === entry.contentHash) {
+      return "ui";
+    }
+
+    const current = recentSelfWrites.get(normalized);
+    if (current && current.seq === entry.seq) {
+      recentSelfWrites.delete(normalized);
+    }
+    return "external";
   }
 
   const server = http.createServer(async (req, res) => {
@@ -299,11 +386,12 @@ export async function createWebServer(
             ...tab,
             order: idx,
           }));
-          markSelfWrite("workspace.json");
-          const workspace = await storage.writeWorkspace({
-            ...current,
-            tabs: normalized,
-          });
+          const workspace = await withSelfWrite(["workspace.json"], () =>
+            storage.writeWorkspace({
+              ...current,
+              tabs: normalized,
+            }),
+          );
           sendJson(res, 200, { workspace });
           return;
         }
@@ -316,8 +404,9 @@ export async function createWebServer(
               prompt: z.string().trim().min(1),
             })
             .parse(await readJsonBody(req));
-          markSelfWrite("workspace.json");
-          const request = await storage.addViewRequest(body);
+          const request = await withSelfWrite(["workspace.json"], () =>
+            storage.addViewRequest(body),
+          );
           sendJson(res, 201, { request });
           return;
         }
@@ -327,8 +416,9 @@ export async function createWebServer(
         );
         if (method === "DELETE" && viewReqMatch) {
           const reqId = decodeURIComponent(viewReqMatch[1]!);
-          markSelfWrite("workspace.json");
-          await storage.deleteViewRequest(reqId);
+          await withSelfWrite(["workspace.json"], () =>
+            storage.deleteViewRequest(reqId),
+          );
           sendJson(res, 200, { deleted: true, id: reqId });
           return;
         }
@@ -382,19 +472,22 @@ export async function createWebServer(
             );
           }
 
-          markSelfWrite("workspace.json", `views/${viewId}.json`);
-          const created = await storage.upsertView({
-            view: {
-              id: viewId,
-              title: body.title,
-              diagram_type: body.diagram_type,
-              direction: body.direction,
-              created_by: "human",
-              nodes: [],
-              edges: [],
-            },
-            actor: "human",
-          });
+          const created = await withSelfWrite(
+            ["workspace.json", `views/${viewId}.json`],
+            () =>
+              storage.upsertView({
+                view: {
+                  id: viewId,
+                  title: body.title,
+                  diagram_type: body.diagram_type,
+                  direction: body.direction,
+                  created_by: "human",
+                  nodes: [],
+                  edges: [],
+                },
+                actor: "human",
+              }),
+          );
           sendJson(res, 201, created);
           return;
         }
@@ -405,8 +498,10 @@ export async function createWebServer(
             decodeURIComponent(viewMatch[1]!),
           );
           if (method === "DELETE") {
-            markSelfWrite("workspace.json", `views/${viewId}.json`);
-            const deleted = await storage.deleteView(viewId);
+            const deleted = await withSelfWrite(
+              ["workspace.json", `views/${viewId}.json`],
+              () => storage.deleteView(viewId),
+            );
             sendJson(res, 200, deleted);
             return;
           }
@@ -450,12 +545,15 @@ export async function createWebServer(
                 : undefined;
             const baseHash = body.base_hash ?? headerHash;
 
-            markSelfWrite("workspace.json", `views/${viewId}.json`);
-            const saved = await storage.upsertView({
-              view: body.view,
-              base_hash: baseHash,
-              actor: "human",
-            });
+            const saved = await withSelfWrite(
+              ["workspace.json", `views/${viewId}.json`],
+              () =>
+                storage.upsertView({
+                  view: body.view,
+                  base_hash: baseHash,
+                  actor: "human",
+                }),
+            );
             const baseline = await storage.resolveCheckpointBaseline(
               viewId,
               saved.view,
@@ -528,7 +626,7 @@ export async function createWebServer(
             ...body,
             author: "human",
           });
-          markSelfWrite(`threads/${created.id}.json`);
+          await recordSelfWrite(`threads/${created.id}.json`);
           sendJson(res, 201, { thread: created });
           return;
         }
@@ -548,12 +646,13 @@ export async function createWebServer(
               resolution_summary: z.string().optional(),
             })
             .parse(await readJsonBody(req));
-          markSelfWrite(`threads/${threadId}.json`);
-          const thread = await storage.postThreadMessage({
-            thread_id: threadId,
-            author: "human",
-            ...body,
-          });
+          const thread = await withSelfWrite([`threads/${threadId}.json`], () =>
+            storage.postThreadMessage({
+              thread_id: threadId,
+              author: "human",
+              ...body,
+            }),
+          );
           sendJson(res, 200, { thread });
           return;
         }
@@ -656,7 +755,7 @@ export async function createWebServer(
   let flushTimer: NodeJS.Timeout | undefined;
   const pendingPaths = new Set<string>();
 
-  function flushWatcherEvents(): void {
+  async function flushWatcherEvents(): Promise<void> {
     flushTimer = undefined;
     if (pendingPaths.size === 0) return;
 
@@ -664,36 +763,39 @@ export async function createWebServer(
     pendingPaths.clear();
 
     let workspaceDirty = false;
+    let workspaceOrigin: WsOrigin = "ui";
     let threadsDirty = false;
-    const viewIds = new Set<string>();
-    const origins: WsOrigin[] = [];
+    let threadsOrigin: WsOrigin = "ui";
+    const viewOrigins = new Map<string, WsOrigin>();
 
     for (const rel of batch) {
-      const origin: WsOrigin = isSelfWrite(rel) ? "ui" : "external";
+      const origin = await classifyOrigin(rel);
       if (rel === "workspace.json") {
         workspaceDirty = true;
-        origins.push(origin);
+        if (origin === "external") workspaceOrigin = "external";
       } else if (rel.startsWith("views/") && rel.endsWith(".json")) {
         const viewId = rel.slice("views/".length, -".json".length);
         if (idSlugSchema("view_id").safeParse(viewId).success) {
-          viewIds.add(viewId);
-          origins.push(origin);
+          const prev = viewOrigins.get(viewId);
+          viewOrigins.set(
+            viewId,
+            prev === "external" || origin === "external" ? "external" : "ui",
+          );
         }
       } else if (rel.startsWith("threads/") && rel.endsWith(".json")) {
         threadsDirty = true;
-        origins.push(origin);
+        if (origin === "external") threadsOrigin = "external";
       }
     }
 
-    const batchOrigin: WsOrigin = origins.includes("external") ? "external" : "ui";
     if (workspaceDirty) {
-      broadcast({ type: "workspace_updated", origin: batchOrigin });
+      broadcast({ type: "workspace_updated", origin: workspaceOrigin });
     }
-    for (const view_id of viewIds) {
-      broadcast({ type: "view_updated", view_id, origin: batchOrigin });
+    for (const [view_id, origin] of viewOrigins.entries()) {
+      broadcast({ type: "view_updated", view_id, origin });
     }
     if (threadsDirty) {
-      broadcast({ type: "threads_updated", origin: batchOrigin });
+      broadcast({ type: "threads_updated", origin: threadsOrigin });
     }
   }
 
@@ -739,7 +841,11 @@ export async function createWebServer(
       if (!rel.endsWith(".json")) return;
       pendingPaths.add(rel);
       if (flushTimer) clearTimeout(flushTimer);
-      flushTimer = setTimeout(flushWatcherEvents, 60);
+      flushTimer = setTimeout(() => {
+        void flushWatcherEvents().catch(() => {
+          // Ignore watcher errors during shutdown
+        });
+      }, 60);
     };
 
     watcher.on("add", onFsChange);

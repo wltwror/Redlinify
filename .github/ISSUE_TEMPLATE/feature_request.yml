@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new diagramming, MCP, or workflow improvement
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow friction
+      description: What architectural, schema, or agent-collaboration task feels awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should Redlinify behave in the UI, CLI, or MCP tools?
+    validations:
+      required: true
