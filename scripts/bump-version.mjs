@@ -70,6 +70,20 @@ async function main() {
   await writeJson(lockPath, lock);
   updated.push(lockRelPath);
 
+  const serverRelPath = "server.json";
+  const serverPath = path.join(REPO_ROOT, serverRelPath);
+  const serverManifest = await readJson(serverPath);
+  serverManifest.version = nextVersion;
+  if (Array.isArray(serverManifest.packages)) {
+    for (const pkg of serverManifest.packages) {
+      if (pkg.registryType === "npm" && pkg.identifier === "redlinify") {
+        pkg.version = nextVersion;
+      }
+    }
+  }
+  await writeJson(serverPath, serverManifest);
+  updated.push(serverRelPath);
+
   process.stdout.write(
     `Updated Redlinify version to ${nextVersion} across ${updated.length} files:\n${updated.map((p) => `- ${p}`).join("\n")}\n`,
   );

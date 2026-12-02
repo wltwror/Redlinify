@@ -290,6 +290,61 @@ describe("Redlinify HTTP + WebSocket server", () => {
     ws.close();
   }, 15000);
 
+  it("classifies an immediate external view update after a UI save as external without waiting for TTL", async () => {
+    const { storage, server } = await setupServer();
+    const initial = await storage.upsertView({
+      view: sampleView("classes"),
+      actor: "agent",
+    });
+
+    const events: WsEvent[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    ws.on("message", (data) => {
+      events.push(JSON.parse(String(data)) as WsEvent);
+    });
+
+    await new Promise((r) => setTimeout(r, 220));
+
+    const uiUpdated = { ...initial.view, title: "UI Save Before External" };
+    const putRes = await fetch(`${server.url}/api/views/classes`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ view: uiUpdated, base_hash: initial.view_hash }),
+    });
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as { view_hash: string };
+
+    await waitForEvent(
+      events,
+      (e) =>
+        e.type === "view_updated" &&
+        e.view_id === "classes" &&
+        e.origin === "ui",
+    );
+
+    // Immediately overwrite the same view from external storage within SELF_WRITE_TTL_MS
+    events.length = 0;
+    await storage.upsertView({
+      view: { ...uiUpdated, title: "Immediate External Revision" },
+      base_hash: putJson.view_hash,
+      actor: "agent",
+    });
+
+    await waitForEvent(
+      events,
+      (e) =>
+        e.type === "view_updated" &&
+        e.view_id === "classes" &&
+        e.origin === "external",
+    );
+
+    ws.close();
+  }, 15000);
+
   it("creates ER views and safely deletes views via DELETE /api/views/:id", async () => {
     const { storage, server } = await setupServer();
 

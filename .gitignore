@@ -9,3 +9,4 @@ dist/
 .design/.ui-server.json
 .npm-stage/
 *.tgz
+.mcpregistry_*
