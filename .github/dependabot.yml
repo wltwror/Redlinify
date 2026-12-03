@@ -7,6 +7,24 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # chokidar v6 requires Node >= 22.22 (Redlinify supports Node >= 22.12.0)
+      - dependency-name: "chokidar"
+        update-types: ["version-update:semver-major"]
+      # @xyflow/react v13 replaces NodeChange[] with NodeChangeset (dedicated UI migration)
+      - dependency-name: "@xyflow/react"
+        update-types: ["version-update:semver-major"]
+      # tailwindcss v4 is a full CSS config rewrite (stay on v3 --rl-* setup)
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
+      # typescript v7 changes tsconfig types defaults & strictness (dedicated migration)
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "develop"
@@ -14,3 +32,7 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns:
+          - "*"
