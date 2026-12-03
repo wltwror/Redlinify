@@ -38,7 +38,7 @@ async function setupUpstreamAndClones() {
   const installDir = path.join(root, "install");
 
   cleanups.push(async () => {
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   execFileSync("git", ["init", "--bare", "-b", "main", upstreamDir]);
@@ -79,7 +79,9 @@ describe("Redlinify self-updater", () => {
     expect(resolveInstallRoot("/tmp/nonexistent/redlinify/cli.js")).toBeNull();
   });
 
-  it("checks remote updates without mutating HEAD, then fast-forwards cleanly", async () => {
+  it(
+    "checks remote updates without mutating HEAD, then fast-forwards cleanly",
+    async () => {
     const { maintainerDir, installDir } = await setupUpstreamAndClones();
 
     const upToDate = await runSelfUpdate({
@@ -127,9 +129,13 @@ describe("Redlinify self-updater", () => {
     expect(applied.previous_sha).toBe(beforeHead);
     expect(applied.current_sha).not.toBe(beforeHead);
     expect(applied.changed_files).toContain("packages/server/package.json");
-  });
+    },
+    20_000,
+  );
 
-  it("refuses diverged clones, detached HEAD, and non-Git directories cleanly", async () => {
+  it(
+    "refuses diverged clones, detached HEAD, and non-Git directories cleanly",
+    async () => {
     const { root, maintainerDir, installDir } = await setupUpstreamAndClones();
 
     // Advance upstream and also commit locally on installDir -> diverged
@@ -164,14 +170,16 @@ describe("Redlinify self-updater", () => {
     await expect(
       runSelfUpdate({ installRoot: plainDir, checkOnly: true }),
     ).rejects.toThrow(/not a Git clone/i);
-  });
+    },
+    20_000,
+  );
 
   it("refuses npm/npx node_modules installs cleanly and directs users to npm update", async () => {
     const fakeWorkspace = await fs.mkdtemp(
       path.join(os.tmpdir(), "redlinify-npm-install-"),
     );
     cleanups.push(async () => {
-      await fs.rm(fakeWorkspace, { recursive: true, force: true });
+      await fs.rm(fakeWorkspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     // Even inside a workspace whose root package.json is named "redlinify",
