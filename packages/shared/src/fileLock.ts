@@ -8,6 +8,35 @@ export interface FileLockOptions {
   staleLockMs?: number;
 }
 
+export function isTransientLockContention(
+  code: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (code === "EEXIST") return true;
+  return (
+    platform === "win32" &&
+    (code === "EPERM" || code === "EACCES" || code === "EBUSY")
+  );
+}
+
+async function unlinkWithRetry(targetPath: string): Promise<void> {
+  const maxAttempts = process.platform === "win32" ? 5 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await fs.unlink(targetPath);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return;
+      if (attempt < maxAttempts && isTransientLockContention(code)) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -35,7 +64,7 @@ async function tryClearStaleLock(
     } catch {
       // Malformed lock payload counts as stale once slightly aged
       if (ageMs > 250) {
-        await fs.unlink(lockPath).catch(() => {});
+        await unlinkWithRetry(lockPath).catch(() => {});
         return true;
       }
       return false;
@@ -51,7 +80,7 @@ async function tryClearStaleLock(
       !isProcessAlive(parsed.pid);
 
     if (deadOwner || ageMs > staleLockMs || createdAge > staleLockMs) {
-      await fs.unlink(lockPath).catch(() => {});
+      await unlinkWithRetry(lockPath).catch(() => {});
       return true;
     }
     return false;
@@ -97,16 +126,21 @@ export async function withFileLock<T>(
         await handle.close().catch(() => {});
       }
       const code = (err as NodeJS.ErrnoException).code;
-      if (code !== "EEXIST") {
+      if (!isTransientLockContention(code)) {
         throw err;
       }
 
-      const clearedStale = await tryClearStaleLock(lockPath, staleLockMs);
-      if (clearedStale) {
-        continue;
+      if (code === "EEXIST") {
+        const clearedStale = await tryClearStaleLock(lockPath, staleLockMs);
+        if (clearedStale) {
+          continue;
+        }
       }
 
       if (Date.now() >= deadline) {
+        if (code !== "EEXIST") {
+          throw err;
+        }
         throw new DesignError(
           "LOCK_TIMEOUT",
           `Timed out waiting for lock at ${lockPath} after ${lockTimeoutMs}ms`,
@@ -125,7 +159,7 @@ export async function withFileLock<T>(
       const current = await fs.readFile(lockPath, "utf8");
       const parsed = JSON.parse(current) as { token?: string };
       if (parsed.token === token) {
-        await fs.unlink(lockPath).catch(() => {});
+        await unlinkWithRetry(lockPath).catch(() => {});
       }
     } catch {
       // Lock was already removed or unreadable

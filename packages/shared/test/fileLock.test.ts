@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DesignError, withFileLock } from "../src/index.js";
+import { DesignError, isTransientLockContention, withFileLock } from "../src/index.js";
 
 const tempDirs: string[] = [];
 
@@ -15,8 +15,28 @@ async function makeTempDir(): Promise<string> {
 afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 25,
+    });
   }
+});
+
+describe("isTransientLockContention", () => {
+  it("treats EEXIST as transient everywhere and EPERM/EACCES/EBUSY as transient on Windows", () => {
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      expect(isTransientLockContention("EEXIST", platform)).toBe(true);
+      expect(isTransientLockContention("ENOENT", platform)).toBe(false);
+    }
+
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      expect(isTransientLockContention(code, "win32")).toBe(true);
+      expect(isTransientLockContention(code, "linux")).toBe(false);
+      expect(isTransientLockContention(code, "darwin")).toBe(false);
+    }
+  });
 });
 
 describe("withFileLock", () => {
