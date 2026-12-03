@@ -1010,11 +1010,27 @@ async function main() {
       timeout: 3000,
     });
     await page.keyboard.press("r");
+    await page
+      .getByText("Auto-layout and smart edge routes reset")
+      .waitFor({ state: "visible", timeout: 5000 });
+    await page.waitForTimeout(250);
     await waitForAllNodesInViewport(page, "After 'r' auto-layout", 5000);
 
+    const preZoomVp = await getViewport(page);
     await page.keyboard.press("=");
     await page.keyboard.press("=");
-    await page.waitForTimeout(200);
+    await page.waitForFunction(
+      (baseZoom) => {
+        const el = document.querySelector(".react-flow__viewport");
+        if (!el) return false;
+        return (
+          new DOMMatrix(getComputedStyle(el).transform).a - baseZoom > 0.05
+        );
+      },
+      preZoomVp.zoom,
+      { timeout: 3000 },
+    );
+    await page.waitForTimeout(150);
     const zoomedVp = await getViewport(page);
     await clickEmptyPane(page);
     await page.keyboard.press("Space");
