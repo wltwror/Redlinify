@@ -46,7 +46,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@redlinify/shared": "0.4.2",
     "chokidar": "^4.0.3",
-    "ws": "^8.18.0",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
