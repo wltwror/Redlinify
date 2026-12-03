@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@redlinify/shared": "0.4.2",
-    "@xyflow/react": "^12.4.4",
+    "@xyflow/react": "^13.0.3",
     "elkjs": "^0.9.3",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
