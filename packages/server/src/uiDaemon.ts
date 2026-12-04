@@ -149,6 +149,59 @@ function tryListenPort(host: string, port: number): Promise<number | null> {
   });
 }
 
+/**
+ * Returns true when binding a TCP port failed because the port is already
+ * bound (`EADDRINUSE`) or blocked by OS exclusions/permissions (`EACCES`,
+ * e.g. Windows Hyper-V/WinNAT excluded port ranges).
+ */
+export function isPortUnavailableError(err: unknown): boolean {
+  if (!(err instanceof Error) || !("code" in err)) {
+    return false;
+  }
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === "EADDRINUSE" || code === "EACCES";
+}
+
+/**
+ * Binds `preferredPort` directly when `autoPort` is false, or scans up to
+ * `maxOffset` consecutive ports followed by an OS-assigned ephemeral port (`0`)
+ * while skipping `EADDRINUSE` / `EACCES` errors.
+ */
+export async function bindWithAutoPort<T>(
+  preferredPort: number,
+  autoPort: boolean,
+  bind: (port: number) => Promise<T>,
+  maxOffset = 50,
+): Promise<T> {
+  if (!autoPort) {
+    return await bind(preferredPort);
+  }
+
+  const basePort = preferredPort > 0 ? preferredPort : 4173;
+  const candidates: number[] = [];
+  for (let offset = 0; offset <= maxOffset; offset++) {
+    const candidate = basePort + offset;
+    if (candidate <= 65535) {
+      candidates.push(candidate);
+    }
+  }
+  candidates.push(0);
+
+  let lastErr: unknown;
+  for (const candidate of candidates) {
+    try {
+      return await bind(candidate);
+    } catch (err) {
+      if (isPortUnavailableError(err)) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 export async function findAvailablePort(
   host: string,
   startPort: number,
@@ -340,7 +393,7 @@ async function ensureUiServerInternal(
   });
   child.unref();
 
-  const deadline = Date.now() + 6000;
+  const deadline = Date.now() + 10_000;
   let readyMeta: UiServerMeta | null = null;
   let readyPid = child.pid;
   while (Date.now() < deadline) {
