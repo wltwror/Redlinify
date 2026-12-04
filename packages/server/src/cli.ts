@@ -6,9 +6,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DesignStorage, findProjectRoot } from "@redlinify/shared";
 import { createRedlinifyMcpServer } from "./mcp.js";
 import {
+  bindWithAutoPort,
   canonicalizeRootDir,
   ensureUiServer,
   getRunningUiUrl,
+  isPortUnavailableError,
   openUrlInBrowser,
   removeUiMeta,
   stopUiServer,
@@ -50,14 +52,6 @@ function parsePortFlag(raw: string | undefined, fallback = 4173): number {
     throw new Error(`Invalid port: ${raw}`);
   }
   return port;
-}
-
-function isAddrInUseError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    "code" in err &&
-    (err as NodeJS.ErrnoException).code === "EADDRINUSE"
-  );
 }
 
 function resolveUiDistDir(): string | undefined {
@@ -276,44 +270,24 @@ async function main(): Promise<void> {
       );
     }
 
-    const startWebServer = async () => {
-      if (!autoPort) {
-        return await createWebServer({ storage, host, port, uiDistDir });
-      }
-      const basePort = port > 0 ? port : 4173;
-      const candidates: number[] = [];
-      for (let offset = 0; offset <= 50; offset++) {
-        const candidate = basePort + offset;
-        if (candidate <= 65535) candidates.push(candidate);
-      }
-      candidates.push(0);
-      let lastErr: unknown;
-      for (const candidate of candidates) {
-        try {
-          return await createWebServer({
-            storage,
-            host,
-            port: candidate,
-            uiDistDir,
-          });
-        } catch (err) {
-          if (isAddrInUseError(err)) {
-            lastErr = err;
-            continue;
-          }
-          throw err;
-        }
-      }
-      throw lastErr;
-    };
-
     let running;
     try {
-      running = await startWebServer();
+      running = await bindWithAutoPort(port, autoPort, (candidate) =>
+        createWebServer({
+          storage,
+          host,
+          port: candidate,
+          uiDistDir,
+        }),
+      );
     } catch (err) {
-      if (isAddrInUseError(err)) {
+      if (isPortUnavailableError(err)) {
+        const reason =
+          (err as NodeJS.ErrnoException).code === "EACCES"
+            ? "is reserved or requires elevated permissions"
+            : "is already in use";
         process.stderr.write(
-          `[redlinify ui] Port ${port} on ${host} is already in use. Choose another port with --port <number>.\n`,
+          `[redlinify ui] Port ${port} on ${host} ${reason}. Choose another port with --port <number>.\n`,
         );
         process.exit(1);
       }
